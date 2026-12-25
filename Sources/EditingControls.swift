@@ -98,6 +98,7 @@ func toolButtonTitle(_ tool: DrawingTool) -> String {
 final class DrawingOptionsView: NSStackView {
     var color: NSColor { colorWell.color }
     var lineWidth: CGFloat { CGFloat(widthSlider.doubleValue.rounded()) }
+    var mosaicBlockSize: CGFloat { CGFloat(mosaicSlider.doubleValue.rounded()) }
     var textAppearance: TextAppearance {
         TextAppearance(fontSize: CGFloat(fontSlider.doubleValue.rounded()),
                        opacity: CGFloat(textOpacitySlider.doubleValue / 100),
@@ -107,9 +108,14 @@ final class DrawingOptionsView: NSStackView {
     }
     var onChange: (() -> Void)?
     var onLayoutChanged: (() -> Void)?
+    private let strokeControls = NSStackView()
     private let colorWell = PaletteColorWell(frame: CGRect(x: 0, y: 0, width: 40, height: 26))
     private let widthSlider = NSSlider(value: 4, minValue: 1, maxValue: 30, target: nil, action: nil)
     private let widthValue = NSTextField(labelWithString: "4 px")
+    private let mosaicControls = NSStackView()
+    private let mosaicSlider = NSSlider(value: Double(Annotation.defaultMosaicBlockSize),
+                                        minValue: 4, maxValue: 60, target: nil, action: nil)
+    private let mosaicValue = NSTextField(labelWithString: "")
     private let hint = NSTextField(labelWithString: "")
     private let textRow = NSStackView()
     private let fontSlider = NSSlider(value: 28, minValue: 10, maxValue: 96, target: nil, action: nil)
@@ -132,11 +138,23 @@ final class DrawingOptionsView: NSStackView {
         colorWell.color = .systemRed
         colorWell.toolTip = "Полная палитра цвета"
         colorWell.setAccessibilityLabel("Цвет инструмента")
-        basic.addArrangedSubview(label("Цвет"))
-        basic.addArrangedSubview(colorWell)
-        basic.addArrangedSubview(label("Толщина"))
-        basic.addArrangedSubview(widthSlider)
-        basic.addArrangedSubview(widthValue)
+        strokeControls.alignment = .centerY
+        strokeControls.spacing = 7
+        strokeControls.addArrangedSubview(label("Цвет"))
+        strokeControls.addArrangedSubview(colorWell)
+        strokeControls.addArrangedSubview(label("Толщина"))
+        strokeControls.addArrangedSubview(widthSlider)
+        strokeControls.addArrangedSubview(widthValue)
+        basic.addArrangedSubview(strokeControls)
+
+        mosaicControls.alignment = .centerY
+        mosaicControls.spacing = 7
+        mosaicControls.addArrangedSubview(label("Размер блока"))
+        mosaicControls.addArrangedSubview(mosaicSlider)
+        mosaicControls.addArrangedSubview(mosaicValue)
+        basic.addArrangedSubview(mosaicControls)
+        mosaicControls.isHidden = true
+
         hint.font = .systemFont(ofSize: 11)
         hint.textColor = .white.withAlphaComponent(0.85)
         basic.addArrangedSubview(hint)
@@ -162,6 +180,7 @@ final class DrawingOptionsView: NSStackView {
 
         for well in [colorWell, backgroundWell] { well.target = self; well.action = #selector(changed) }
         for (slider, width, title) in [(widthSlider, 100.0, "Толщина линии"),
+                                       (mosaicSlider, 100.0, "Размер блока мозаики"),
                                        (fontSlider, 85.0, "Размер текста в пикселях"),
                                        (textOpacitySlider, 65.0, "Непрозрачность текста"),
                                        (backgroundOpacitySlider, 65.0, "Непрозрачность подложки")] {
@@ -170,7 +189,7 @@ final class DrawingOptionsView: NSStackView {
             slider.widthAnchor.constraint(equalToConstant: width).isActive = true
             slider.setAccessibilityLabel(title)
         }
-        for value in [widthValue, fontValue, textOpacityValue, backgroundOpacityValue] {
+        for value in [widthValue, mosaicValue, fontValue, textOpacityValue, backgroundOpacityValue] {
             value.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
             value.widthAnchor.constraint(equalToConstant: 45).isActive = true
         }
@@ -186,16 +205,20 @@ final class DrawingOptionsView: NSStackView {
         return label
     }
     func showTool(_ tool: DrawingTool?, shift: Bool = false) {
-        let hidden = tool != .text
-        if textRow.isHidden != hidden {
-            textRow.isHidden = hidden
-            onLayoutChanged?()
-        }
+        let showsMosaic = tool == .pixelate
+        let showsText = tool == .text
+        let layoutChanged = strokeControls.isHidden != showsMosaic || textRow.isHidden == showsText
+        if showsMosaic && !strokeControls.isHidden { dismissPalette() }
+        strokeControls.isHidden = showsMosaic
+        mosaicControls.isHidden = !showsMosaic
+        textRow.isHidden = !showsText
         hint.stringValue = tool?.shiftHint ?? "Shift — движение по одной оси"
         hint.textColor = shift ? .systemYellow : .white.withAlphaComponent(0.85)
+        if layoutChanged { onLayoutChanged?() }
     }
     private func updateValues() {
         widthValue.stringValue = "\(Int(widthSlider.doubleValue.rounded())) px"
+        mosaicValue.stringValue = "\(Int(mosaicBlockSize)) px"
         fontValue.stringValue = "\(Int(fontSlider.doubleValue.rounded())) px"
         textOpacityValue.stringValue = "\(Int(textOpacitySlider.doubleValue))%"
         backgroundOpacityValue.stringValue = "\(Int(backgroundOpacitySlider.doubleValue))%"

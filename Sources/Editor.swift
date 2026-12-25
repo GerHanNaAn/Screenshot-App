@@ -8,6 +8,7 @@ final class ScreenshotCanvas: NSView {
     var tool: DrawingTool = .arrow
     var drawingColor: NSColor = .systemRed
     var strokeWidth: CGFloat = 4
+    var mosaicBlockSize = Annotation.defaultMosaicBlockSize { didSet { needsDisplay = true } }
     var alternativeMode = false { didSet { needsDisplay = true } }
     var textPreview: Annotation? { didSet { needsDisplay = true } }
     var zoom: CGFloat = 1 { didSet { resizeForZoom() } }
@@ -34,7 +35,8 @@ final class ScreenshotCanvas: NSView {
         context.saveGState()
         context.scaleBy(x: zoom, y: zoom)
         let preview = gesture.isEmpty ? nil : Annotation.drawing(tool: tool, points: gesture,
-            color: drawingColor, lineWidth: strokeWidth, alternative: alternativeMode)
+            color: drawingColor, lineWidth: strokeWidth, alternative: alternativeMode,
+            mosaicBlockSize: mosaicBlockSize)
         document.render(in: context, preview: preview, showCropMask: true)
         if let textPreview { document.renderAnnotation(textPreview, in: context) }
         context.restoreGState()
@@ -67,14 +69,14 @@ final class ScreenshotCanvas: NSView {
         let point = imagePoint(event)
         if tool == .pen { gesture.append(point) }
         else { gesture[gesture.count - 1] = point }
-        let first = gesture[0]
+        let annotation = Annotation.drawing(tool: tool, points: gesture, color: drawingColor,
+                                           lineWidth: strokeWidth, alternative: alternativeMode,
+                                           mosaicBlockSize: mosaicBlockSize)
         if tool == .crop {
-            let rect = Annotation.drawing(tool: .crop, points: gesture, color: .white,
-                                          lineWidth: 1, alternative: alternativeMode).area
+            let rect = annotation.area
             if rect.width > 3 && rect.height > 3 { document.setCrop(rect) }
-        } else if tool == .pen || hypot(point.x - first.x, point.y - first.y) > 2 {
-            document.add(Annotation.drawing(tool: tool, points: gesture, color: drawingColor,
-                                           lineWidth: strokeWidth, alternative: alternativeMode))
+        } else if annotation.isDrawable {
+            document.add(annotation)
         }
         gesture.removeAll(); needsDisplay = true
     }
@@ -292,6 +294,7 @@ final class Editor: NSWindowController, NSWindowDelegate {
     private func styleChanged() {
         canvas.drawingColor = options.color
         canvas.strokeWidth = options.lineWidth
+        canvas.mosaicBlockSize = options.mosaicBlockSize
         updateTextPreview()
     }
     @objc private func selectTool(_ button: NSButton) {

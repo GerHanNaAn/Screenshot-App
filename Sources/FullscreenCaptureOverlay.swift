@@ -21,6 +21,7 @@ private final class CaptureOverlayView: NSView {
     var tool: DrawingTool?
     var drawingColor: NSColor = .systemRed
     var strokeWidth: CGFloat = 4
+    var mosaicBlockSize = Annotation.defaultMosaicBlockSize { didSet { needsDisplay = true } }
     var alternativeMode = false { didSet { needsDisplay = true } }
     var textPreview: Annotation? { didSet { needsDisplay = true } }
     var onSelectionChanged: (() -> Void)?
@@ -79,7 +80,7 @@ private final class CaptureOverlayView: NSView {
         document.renderBase(in: context)
         let preview = gesture.isEmpty || tool == nil ? nil : Annotation.drawing(
             tool: tool!, points: gesture, color: drawingColor, lineWidth: strokeWidth,
-            alternative: alternativeMode)
+            alternative: alternativeMode, mosaicBlockSize: mosaicBlockSize)
         document.renderAnnotations(in: context, preview: preview)
         if let textPreview { document.renderAnnotation(textPreview, in: context) }
         context.restoreGState()
@@ -216,11 +217,10 @@ private final class CaptureOverlayView: NSView {
                                           y: max(selected.minY, min(selected.maxY, point.y)))
                     if tool == .pen { gesture.append(clamped) }
                     else { gesture[gesture.count - 1] = clamped }
-                    if tool == .pen || hypot(clamped.x - gesture[0].x,
-                                             clamped.y - gesture[0].y) > 2 {
-                        document.add(Annotation.drawing(tool: tool, points: gesture, color: drawingColor,
-                                                       lineWidth: strokeWidth, alternative: alternativeMode))
-                    }
+                    let annotation = Annotation.drawing(tool: tool, points: gesture, color: drawingColor,
+                                                        lineWidth: strokeWidth, alternative: alternativeMode,
+                                                        mosaicBlockSize: mosaicBlockSize)
+                    if annotation.isDrawable { document.add(annotation) }
                 }
             }
             gesture.removeAll()
@@ -394,6 +394,7 @@ final class FullscreenCaptureOverlay: NSObject, NSWindowDelegate {
     private func styleChanged() {
         surface.drawingColor = options.color
         surface.strokeWidth = options.lineWidth
+        surface.mosaicBlockSize = options.mosaicBlockSize
         updateTextPreview()
     }
     @objc private func undo() { document.undo(); updateToolbar(); surface.needsDisplay = true }

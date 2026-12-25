@@ -17,7 +17,7 @@ enum DrawingTool: String, CaseIterable {
         case .ellipse, .rectangle: return "Shift — заливка фигуры"
         case .line, .arrow: return "Shift — направление с шагом 45°"
         case .pen: return "Shift — прямой штрих"
-        case .pixelate: return "Shift — крупная мозаика"
+        case .pixelate: return "Протяните рамку · Shift — блоки вдвое крупнее"
         case .crop: return "Shift — квадратная область"
         case .text: return "Enter — применить · Shift+Enter — новая строка"
         }
@@ -52,6 +52,8 @@ struct TextAppearance {
 }
 
 struct Annotation {
+    static let defaultMosaicBlockSize: CGFloat = 14
+
     let tool: DrawingTool
     let points: [CGPoint]
     let color: NSColor
@@ -59,7 +61,7 @@ struct Annotation {
     let text: String
     var filled = false
     var textAppearance: TextAppearance? = nil
-    var mosaicBlockSize: CGFloat = 14
+    var mosaicBlockSize: CGFloat = Annotation.defaultMosaicBlockSize
 
     var area: CGRect {
         guard let first = points.first, let last = points.last else { return .zero }
@@ -67,8 +69,18 @@ struct Annotation {
                       width: abs(last.x - first.x), height: abs(last.y - first.y))
     }
 
+    var isDrawable: Bool {
+        guard let first = points.first, let last = points.last else { return false }
+        switch tool {
+        case .pen: return true
+        case .pixelate: return !area.isEmpty
+        default: return hypot(last.x - first.x, last.y - first.y) > 2
+        }
+    }
+
     static func drawing(tool: DrawingTool, points: [CGPoint], color: NSColor,
-                        lineWidth: CGFloat, alternative: Bool) -> Annotation {
+                        lineWidth: CGFloat, alternative: Bool,
+                        mosaicBlockSize: CGFloat = defaultMosaicBlockSize) -> Annotation {
         var adjusted = points
         if alternative, let first = points.first, let last = points.last {
             switch tool {
@@ -86,7 +98,7 @@ struct Annotation {
         }
         return Annotation(tool: tool, points: adjusted, color: color, lineWidth: lineWidth,
                           text: "", filled: alternative && (tool == .ellipse || tool == .rectangle),
-                          mosaicBlockSize: alternative ? 28 : 14)
+                          mosaicBlockSize: alternative ? mosaicBlockSize * 2 : mosaicBlockSize)
     }
 }
 
@@ -233,8 +245,9 @@ final class ScreenshotDocument {
     }
 
     private func pixelate(_ area: CGRect, block: CGFloat, in context: CGContext) {
+        guard !area.isEmpty else { return }
         let rect = area.integral.intersection(CGRect(origin: .zero, size: size))
-        guard rect.width > 2, rect.height > 2, let source = image.cropping(to: rect) else { return }
+        guard !rect.isEmpty, let source = image.cropping(to: rect) else { return }
         let width = max(1, Int(ceil(rect.width / block)))
         let height = max(1, Int(ceil(rect.height / block)))
         guard let small = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,

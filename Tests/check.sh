@@ -33,6 +33,12 @@ assert ImageChops.difference(image('penRedone'), image('pen')).getbbox() is None
 assert ImageChops.difference(image('pen'), source).getbbox() is not None
 assert image('mosaic').getpixel((40, 30)) == image('pen').getpixel((40, 30))
 assert image('mosaic').getpixel((10, 10)) != image('pen').getpixel((10, 10))
+assert ImageChops.difference(image('mosaicUndone'), source).getbbox() is None
+for name, blocks in [('fineMosaic', 5), ('coarseMosaic', 3)]:
+    mosaic = image(name)
+    assert ImageChops.difference(mosaic, source).getbbox() == (8, 31, 48, 32)
+    assert len(set(mosaic.crop((8, 31, 48, 32)).getdata())) == blocks
+assert ImageChops.difference(image('mosaicCropped'), image('coarseMosaic').crop((10, 29, 54, 34))).getbbox() is None
 print('OK: экспорт, обрезка, перо, мозаика, отмена и повтор')
 PY
 swiftc -O -framework AppKit -framework Carbon Sources/ScreenshotDocument.swift Sources/AppSettings.swift Tests/PreferencesCheck.swift -o "$test_dir/preferences-check"
