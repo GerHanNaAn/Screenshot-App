@@ -95,6 +95,16 @@ func toolButtonTitle(_ tool: DrawingTool) -> String {
     return tool.rawValue + (key.map { "  \($0)" } ?? "")
 }
 
+private final class StyleSlider: NSSlider {
+    private(set) var editGroup: UUID?
+
+    override func mouseDown(with event: NSEvent) {
+        editGroup = UUID()
+        defer { editGroup = nil }
+        super.mouseDown(with: event)
+    }
+}
+
 final class DrawingOptionsView: NSStackView {
     var color: NSColor { colorWell.color }
     var lineWidth: CGFloat { CGFloat(widthSlider.doubleValue.rounded()) }
@@ -106,25 +116,25 @@ final class DrawingOptionsView: NSStackView {
                        backgroundColor: backgroundWell.color,
                        backgroundOpacity: CGFloat(backgroundOpacitySlider.doubleValue / 100))
     }
-    var onChange: (() -> Void)?
+    var onChange: ((UUID?) -> Void)?
     var onLayoutChanged: (() -> Void)?
     private let strokeControls = NSStackView()
     private let colorWell = PaletteColorWell(frame: CGRect(x: 0, y: 0, width: 40, height: 26))
-    private let widthSlider = NSSlider(value: 4, minValue: 1, maxValue: 30, target: nil, action: nil)
+    private let widthSlider = StyleSlider(value: 4, minValue: 1, maxValue: 30, target: nil, action: nil)
     private let widthValue = NSTextField(labelWithString: "4 px")
     private let mosaicControls = NSStackView()
-    private let mosaicSlider = NSSlider(value: Double(Annotation.defaultMosaicBlockSize),
-                                        minValue: 4, maxValue: 60, target: nil, action: nil)
+    private let mosaicSlider = StyleSlider(value: Double(Annotation.defaultMosaicBlockSize),
+                                           minValue: 4, maxValue: 60, target: nil, action: nil)
     private let mosaicValue = NSTextField(labelWithString: "")
     private let hint = NSTextField(labelWithString: "")
     private let textRow = NSStackView()
-    private let fontSlider = NSSlider(value: 28, minValue: 10, maxValue: 96, target: nil, action: nil)
+    private let fontSlider = StyleSlider(value: 28, minValue: 10, maxValue: 96, target: nil, action: nil)
     private let fontValue = NSTextField(labelWithString: "28 px")
-    private let textOpacitySlider = NSSlider(value: 100, minValue: 0, maxValue: 100, target: nil, action: nil)
+    private let textOpacitySlider = StyleSlider(value: 100, minValue: 0, maxValue: 100, target: nil, action: nil)
     private let textOpacityValue = NSTextField(labelWithString: "100%")
     private let backgroundCheck = NSButton(checkboxWithTitle: "Подложка", target: nil, action: nil)
     private let backgroundWell = PaletteColorWell(frame: CGRect(x: 0, y: 0, width: 36, height: 26))
-    private let backgroundOpacitySlider = NSSlider(value: 70, minValue: 0, maxValue: 100, target: nil, action: nil)
+    private let backgroundOpacitySlider = StyleSlider(value: 70, minValue: 0, maxValue: 100, target: nil, action: nil)
     private let backgroundOpacityValue = NSTextField(labelWithString: "70%")
 
     init() {
@@ -178,13 +188,13 @@ final class DrawingOptionsView: NSStackView {
         addArrangedSubview(textRow)
         textRow.isHidden = true
 
-        for well in [colorWell, backgroundWell] { well.target = self; well.action = #selector(changed) }
+        for well in [colorWell, backgroundWell] { well.target = self; well.action = #selector(changed(_:)) }
         for (slider, width, title) in [(widthSlider, 100.0, "Толщина линии"),
                                        (mosaicSlider, 100.0, "Размер блока мозаики"),
                                        (fontSlider, 85.0, "Размер текста в пикселях"),
                                        (textOpacitySlider, 65.0, "Непрозрачность текста"),
                                        (backgroundOpacitySlider, 65.0, "Непрозрачность подложки")] {
-            slider.target = self; slider.action = #selector(changed)
+            slider.target = self; slider.action = #selector(changed(_:))
             slider.isContinuous = true
             slider.widthAnchor.constraint(equalToConstant: width).isActive = true
             slider.setAccessibilityLabel(title)
@@ -195,7 +205,7 @@ final class DrawingOptionsView: NSStackView {
         }
         colorWell.widthAnchor.constraint(equalToConstant: 40).isActive = true
         backgroundWell.widthAnchor.constraint(equalToConstant: 36).isActive = true
-        backgroundCheck.target = self; backgroundCheck.action = #selector(changed)
+        backgroundCheck.target = self; backgroundCheck.action = #selector(changed(_:))
         updateValues()
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -216,6 +226,41 @@ final class DrawingOptionsView: NSStackView {
         hint.textColor = shift ? .systemYellow : .white.withAlphaComponent(0.85)
         if layoutChanged { onLayoutChanged?() }
     }
+    func loadStyle(from annotation: Annotation?) {
+        guard let annotation else { return }
+        switch annotation.tool {
+        case .crop: return
+        case .pixelate:
+            mosaicSlider.doubleValue = Double(annotation.mosaicBlockSize)
+        case .text:
+            let style = annotation.resolvedTextAppearance
+            colorWell.color = annotation.color
+            fontSlider.doubleValue = Double(style.fontSize)
+            textOpacitySlider.doubleValue = Double(style.opacity) * 100
+            backgroundCheck.state = style.showsBackground ? .on : .off
+            backgroundWell.color = style.backgroundColor
+            backgroundOpacitySlider.doubleValue = Double(style.backgroundOpacity) * 100
+        default:
+            colorWell.color = annotation.color
+            widthSlider.doubleValue = Double(annotation.lineWidth)
+        }
+        updateValues()
+    }
+    func applyStyle(in document: ScreenshotDocument, for tool: DrawingTool?, group: UUID?) {
+        guard let tool else { return }
+        document.updateLatestAnnotation(for: tool, group: group) { annotation in
+            switch tool {
+            case .crop: return
+            case .pixelate: annotation.mosaicBlockSize = mosaicBlockSize
+            case .text:
+                annotation.color = color
+                annotation.textAppearance = textAppearance
+            default:
+                annotation.color = color
+                annotation.lineWidth = lineWidth
+            }
+        }
+    }
     private func updateValues() {
         widthValue.stringValue = "\(Int(widthSlider.doubleValue.rounded())) px"
         mosaicValue.stringValue = "\(Int(mosaicBlockSize)) px"
@@ -225,7 +270,10 @@ final class DrawingOptionsView: NSStackView {
         backgroundWell.isEnabled = backgroundCheck.state == .on
         backgroundOpacitySlider.isEnabled = backgroundCheck.state == .on
     }
-    @objc private func changed() { updateValues(); onChange?() }
+    @objc private func changed(_ sender: NSControl) {
+        updateValues()
+        onChange?((sender as? StyleSlider)?.editGroup)
+    }
     func dismissPalette() {
         let active = colorWell.isActive || backgroundWell.isActive
         colorWell.deactivate(); backgroundWell.deactivate()

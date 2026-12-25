@@ -40,8 +40,8 @@ struct DocumentCheck {
                                       lineWidth: 3, alternative: false, mosaicBlockSize: 8)
         let coarse = Annotation.drawing(tool: .pixelate, points: points, color: .white,
                                         lineWidth: 3, alternative: true, mosaicBlockSize: 8)
-        precondition(fine.isDrawable && fine.mosaicBlockSize == 8)
-        precondition(coarse.isDrawable && coarse.mosaicBlockSize == 16)
+        precondition(fine.isDrawable && fine.effectiveMosaicBlockSize == 8)
+        precondition(coarse.isDrawable && coarse.effectiveMosaicBlockSize == 16)
         precondition(!Annotation.drawing(tool: .pixelate, points: [points[0], points[0]],
                                         color: .white, lineWidth: 3, alternative: false).isDrawable)
         document.add(fine)
@@ -52,5 +52,29 @@ struct DocumentCheck {
         try write("coarseMosaic")
         document.setCrop(CGRect(x: 10, y: 29, width: 44, height: 5))
         try write("mosaicCropped")
+
+        document.undo()
+        document.undo()
+        document.add(fine)
+        document.add(coarse)
+        let frame = Annotation.drawing(tool: .rectangle, points: [CGPoint(x: 12, y: 8), CGPoint(x: 42, y: 22)],
+                                       color: .white, lineWidth: 3, alternative: false)
+        document.add(frame)
+        let beforeStyleEdit = document.annotations
+        let originalPNG = document.pngData()
+
+        let sliderDrag = UUID()
+        document.updateLatestAnnotation(for: .pixelate, group: sliderDrag) { $0.mosaicBlockSize = 12 }
+        document.updateLatestAnnotation(for: .pixelate, group: sliderDrag) { $0.mosaicBlockSize = 20 }
+        let afterStyleEdit = document.annotations
+        let updatedPNG = document.pngData()
+        precondition(afterStyleEdit[0] == fine && afterStyleEdit[2] == frame)
+        precondition(afterStyleEdit[1].points == coarse.points && afterStyleEdit[1].effectiveMosaicBlockSize == 40)
+        precondition(updatedPNG != nil && updatedPNG != originalPNG)
+        document.undo()
+        precondition(document.annotations == beforeStyleEdit && document.pngData() == originalPNG)
+        document.updateLatestAnnotation(for: .pixelate) { $0.mosaicBlockSize = coarse.mosaicBlockSize }
+        document.redo()
+        precondition(document.annotations == afterStyleEdit && document.pngData() == updatedPNG)
     }
 }

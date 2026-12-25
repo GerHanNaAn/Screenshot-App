@@ -32,6 +32,7 @@ private final class CaptureOverlayView: NSView {
     private var originalSelection: CGRect = .zero
     private var selectionPreview: CGRect?
     private var gesture: [CGPoint] = []
+    var isDrawing: Bool { !gesture.isEmpty }
 
     init(document: ScreenshotDocument) {
         self.document = document
@@ -270,6 +271,12 @@ final class FullscreenCaptureOverlay: NSObject, NSWindowDelegate {
         surface.onTextRequested = { [weak self] point in self?.beginText(at: point) }
         surface.onGestureStarted = { [weak self] in self?.commitText() }
         buildToolbar()
+        document.onChange = { [weak self] change in
+            guard let self else { return }
+            if change == .content { self.loadAnnotationStyle() }
+            self.updateToolbar()
+            self.surface.needsDisplay = true
+        }
         if fullSelection { document.setCrop(CGRect(origin: .zero, size: document.size)) }
         updateToolbar()
         NotificationCenter.default.addObserver(self, selector: #selector(refreshToolShortcuts),
@@ -288,18 +295,16 @@ final class FullscreenCaptureOverlay: NSObject, NSWindowDelegate {
                 return nil
             }
             if event.keyCode == kVK_ANSI_Z && flags == [.command] {
-                self.document.undo(); self.updateToolbar(); self.surface.needsDisplay = true
+                self.undo()
                 return nil
             }
             if event.keyCode == kVK_ANSI_Z && flags == [.command, .shift] {
-                self.document.redo(); self.updateToolbar(); self.surface.needsDisplay = true
+                self.redo()
                 return nil
             }
             if flags.isEmpty, !(self.window.firstResponder is NSTextView),
                let tool = AppSettings.shared.tool(for: Int(event.keyCode)) {
-                self.commitText()
-                self.surface.tool = tool == .crop ? nil : tool
-                self.refreshToolButtons()
+                self.activateTool(tool == .crop ? nil : tool)
                 return nil
             }
             return event
@@ -343,7 +348,7 @@ final class FullscreenCaptureOverlay: NSObject, NSWindowDelegate {
         toolbar.content.addArrangedSubview(actions)
         surface.addSubview(toolbar)
         toolbar.onMoved = { [weak self] origin in self?.toolbarOrigin = origin }
-        options.onChange = { [weak self] in self?.styleChanged() }
+        options.onChange = { [weak self] group in self?.styleChanged(group: group) }
         options.onLayoutChanged = { [weak self] in self?.updateToolbar() }
         refreshToolButtons()
     }
@@ -384,21 +389,35 @@ final class FullscreenCaptureOverlay: NSObject, NSWindowDelegate {
         updateToolbar()
     }
     @objc private func refreshToolShortcuts() { refreshToolButtons() }
-    @objc private func selectMove() { commitText(); surface.tool = nil; refreshToolButtons(); window.makeFirstResponder(surface) }
-    @objc private func selectTool(_ sender: NSButton) {
+    private func activateTool(_ tool: DrawingTool?) {
         commitText()
-        surface.tool = DrawingTool.allCases[sender.tag]
+        surface.tool = tool
+        loadAnnotationStyle()
         refreshToolButtons()
         window.makeFirstResponder(surface)
     }
-    private func styleChanged() {
+    @objc private func selectMove() { activateTool(nil) }
+    @objc private func selectTool(_ sender: NSButton) {
+        activateTool(DrawingTool.allCases[sender.tag])
+    }
+    private func updateDrawingStyle() {
         surface.drawingColor = options.color
         surface.strokeWidth = options.lineWidth
         surface.mosaicBlockSize = options.mosaicBlockSize
         updateTextPreview()
     }
-    @objc private func undo() { document.undo(); updateToolbar(); surface.needsDisplay = true }
-    @objc private func redo() { document.redo(); updateToolbar(); surface.needsDisplay = true }
+    private func styleChanged(group: UUID?) {
+        updateDrawingStyle()
+        guard textField == nil, !surface.isDrawing else { return }
+        options.applyStyle(in: document, for: surface.tool, group: group)
+    }
+    private func loadAnnotationStyle() {
+        guard textField == nil else { return }
+        options.loadStyle(from: document.latestAnnotation(for: surface.tool))
+        updateDrawingStyle()
+    }
+    @objc private func undo() { document.undo() }
+    @objc private func redo() { document.redo() }
 
     private func beginText(at point: CGPoint) {
         commitText()

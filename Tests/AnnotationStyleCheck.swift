@@ -71,6 +71,35 @@ import AppKit
         precondition(largeBounds.width > smallBounds.width * 1.8 && largeBounds.height > smallBounds.height * 1.8)
         let multiline = inkBounds(text(TextAppearance(fontSize: 40), value: "Текст\nТекст"))
         precondition(multiline.height > largeBounds.height * 2, "Second text line was clipped")
+
+        let edited = ScreenshotDocument(data: base)!
+        let frame = Annotation.drawing(tool: .rectangle, points: points, color: .red,
+                                       lineWidth: 4, alternative: true)
+        let label = Annotation(tool: .text, points: [CGPoint(x: 200, y: 24)], color: .black,
+                               lineWidth: 4, text: "Текст", textAppearance: TextAppearance(fontSize: 20))
+        edited.add(frame)
+        edited.add(label)
+        edited.updateLatestAnnotation(for: .rectangle) {
+            $0.color = .blue
+            $0.lineWidth = 9
+        }
+        precondition(edited.annotations[0].filled && edited.annotations[0].lineWidth == 9)
+        precondition(edited.annotations[1] == label)
+        let recolored = NSBitmapImageRep(data: edited.pngData()!)!
+        let insideFrame = pixel(recolored, 70, 60)
+        precondition(insideFrame.0 < 0.01 && insideFrame.2 > 0.99)
+        let recoloredPNG = edited.pngData()
+        edited.updateLatestAnnotation(for: .text) {
+            $0.color = .blue
+            $0.textAppearance = TextAppearance(fontSize: 42, opacity: 0.6, showsBackground: true,
+                                               backgroundColor: .yellow, backgroundOpacity: 0.9)
+        }
+        let restyledLabel = edited.annotations[1]
+        precondition(restyledLabel.text == label.text && restyledLabel.points == label.points)
+        precondition(restyledLabel.resolvedTextAppearance.fontSize == 42)
+        precondition(edited.pngData() != recoloredPNG)
+        edited.undo()
+        precondition(edited.annotations[1] == label && edited.pngData() == recoloredPNG)
         print("OK: Shift, заливка фигур, размер/прозрачность текста и подложки, многострочный PNG")
     }
 }

@@ -15,6 +15,7 @@ final class ScreenshotCanvas: NSView {
     var requestText: ((CGPoint) -> Void)?
     var onGestureStarted: (() -> Void)?
     private var gesture: [CGPoint] = []
+    var isDrawing: Bool { !gesture.isEmpty }
 
     init(document: ScreenshotDocument) {
         self.document = document
@@ -128,11 +129,12 @@ final class Editor: NSWindowController, NSWindowDelegate {
         super.init(window: window)
         window.delegate = self
         buildUI(in: window)
-        screenshot.onChange = { [weak self] in
+        screenshot.onChange = { [weak self] change in
             guard let self else { return }
             self.revision += 1
             self.canvas.needsDisplay = true
-            self.updateStatus()
+            if change == .content { self.loadAnnotationStyle() }
+            self.updateDocumentStatus()
         }
         canvas.requestText = { [weak self] point in self?.insertText(at: point) }
         canvas.onGestureStarted = { [weak self] in self?.commitText() }
@@ -151,14 +153,12 @@ final class Editor: NSWindowController, NSWindowDelegate {
             guard event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
                   !(self.window?.firstResponder is NSTextView),
                   let tool = AppSettings.shared.tool(for: Int(event.keyCode)) else { return event }
-            self.commitText()
-            self.canvas.tool = tool
-            self.updateStatus()
-            self.window?.makeFirstResponder(self.canvas)
+            self.activateTool(tool)
             return nil
         }
         NotificationCenter.default.addObserver(self, selector: #selector(refreshToolShortcuts),
                                                name: AppSettings.changed, object: nil)
+        loadAnnotationStyle()
         window.contentView?.layoutSubtreeIfNeeded()
         fitToWindow()
         updateStatus()
@@ -203,7 +203,7 @@ final class Editor: NSWindowController, NSWindowDelegate {
         toolbar.content.addArrangedSubview(options)
         toolbar.content.addArrangedSubview(actions)
         toolbar.onMoved = { [weak self] point in self?.toolbarOrigin = point }
-        options.onChange = { [weak self] in self?.styleChanged() }
+        options.onChange = { [weak self] group in self?.styleChanged(group: group) }
         options.onLayoutChanged = { [weak self] in self?.layoutToolbar() }
         scrollView = NSScrollView()
         scrollView.hasVerticalScroller = true
@@ -238,8 +238,6 @@ final class Editor: NSWindowController, NSWindowDelegate {
         return button
     }
     private func updateStatus() {
-        let crop = screenshot.crop
-        let dimensions = crop?.size ?? screenshot.size
         let selected = DrawingTool.allCases.firstIndex(of: canvas.tool) ?? 0
         for (index, button) in toolButtons.enumerated() {
             let tool = DrawingTool.allCases[index]
@@ -251,6 +249,11 @@ final class Editor: NSWindowController, NSWindowDelegate {
         }
         options.showTool(canvas.tool, shift: canvas.alternativeMode)
         layoutToolbar()
+        updateDocumentStatus()
+    }
+    private func updateDocumentStatus() {
+        let crop = screenshot.crop
+        let dimensions = crop?.size ?? screenshot.size
         undoButton.isEnabled = screenshot.canUndo
         redoButton.isEnabled = screenshot.canRedo
         statusLabel.stringValue = "\(Int(dimensions.width)) × \(Int(dimensions.height)) px  ·  \(Int(canvas.zoom * 100))%" +
@@ -291,16 +294,31 @@ final class Editor: NSWindowController, NSWindowDelegate {
         canvas.textPreview = nil
         window?.makeFirstResponder(canvas)
     }
-    private func styleChanged() {
+    private func updateDrawingStyle() {
         canvas.drawingColor = options.color
         canvas.strokeWidth = options.lineWidth
         canvas.mosaicBlockSize = options.mosaicBlockSize
         updateTextPreview()
     }
-    @objc private func selectTool(_ button: NSButton) {
+    private func styleChanged(group: UUID?) {
+        updateDrawingStyle()
+        guard textEditor == nil, !canvas.isDrawing else { return }
+        options.applyStyle(in: screenshot, for: canvas.tool, group: group)
+    }
+    private func loadAnnotationStyle() {
+        guard textEditor == nil else { return }
+        options.loadStyle(from: screenshot.latestAnnotation(for: canvas.tool))
+        updateDrawingStyle()
+    }
+    private func activateTool(_ tool: DrawingTool) {
         commitText()
-        canvas.tool = DrawingTool.allCases[button.tag]
+        canvas.tool = tool
+        loadAnnotationStyle()
         updateStatus()
+        window?.makeFirstResponder(canvas)
+    }
+    @objc private func selectTool(_ button: NSButton) {
+        activateTool(DrawingTool.allCases[button.tag])
     }
     @objc private func refreshToolShortcuts() { updateStatus() }
     @objc func undo() { screenshot.undo() }

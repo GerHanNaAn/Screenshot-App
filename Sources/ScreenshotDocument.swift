@@ -24,7 +24,7 @@ enum DrawingTool: String, CaseIterable {
     }
 }
 
-struct TextAppearance {
+struct TextAppearance: Equatable {
     var fontSize: CGFloat = 28
     var opacity: CGFloat = 1
     var showsBackground = false
@@ -51,17 +51,23 @@ struct TextAppearance {
     }
 }
 
-struct Annotation {
+struct Annotation: Equatable {
     static let defaultMosaicBlockSize: CGFloat = 14
 
     let tool: DrawingTool
     let points: [CGPoint]
-    let color: NSColor
-    let lineWidth: CGFloat
+    var color: NSColor
+    var lineWidth: CGFloat
     let text: String
     var filled = false
     var textAppearance: TextAppearance? = nil
     var mosaicBlockSize: CGFloat = Annotation.defaultMosaicBlockSize
+    var enlargesMosaic = false
+
+    var effectiveMosaicBlockSize: CGFloat { enlargesMosaic ? mosaicBlockSize * 2 : mosaicBlockSize }
+    var resolvedTextAppearance: TextAppearance {
+        textAppearance ?? TextAppearance(fontSize: max(18, lineWidth * 6))
+    }
 
     var area: CGRect {
         guard let first = points.first, let last = points.last else { return .zero }
@@ -98,7 +104,7 @@ struct Annotation {
         }
         return Annotation(tool: tool, points: adjusted, color: color, lineWidth: lineWidth,
                           text: "", filled: alternative && (tool == .ellipse || tool == .rectangle),
-                          mosaicBlockSize: alternative ? mosaicBlockSize * 2 : mosaicBlockSize)
+                          mosaicBlockSize: mosaicBlockSize, enlargesMosaic: tool == .pixelate && alternative)
     }
 }
 
@@ -108,13 +114,16 @@ private struct DocumentState {
 }
 
 final class ScreenshotDocument {
+    enum Change { case content, annotationStyle }
+
     let image: CGImage
     let size: CGSize
     private(set) var annotations: [Annotation] = []
     private(set) var crop: CGRect?
     private var undoStack: [DocumentState] = []
     private var redoStack: [DocumentState] = []
-    var onChange: (() -> Void)?
+    private var styleEditGroup: UUID?
+    var onChange: ((Change) -> Void)?
 
     init?(data: Data) {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
@@ -125,6 +134,7 @@ final class ScreenshotDocument {
 
     private var state: DocumentState { DocumentState(annotations: annotations, crop: crop) }
     private func checkpoint() {
+        styleEditGroup = nil
         undoStack.append(state)
         if undoStack.count > 100 { undoStack.removeFirst() }
         redoStack.removeAll()
@@ -134,21 +144,37 @@ final class ScreenshotDocument {
     var hasEdits: Bool { !undoStack.isEmpty || !annotations.isEmpty || crop != nil }
 
     func add(_ annotation: Annotation) {
-        checkpoint(); annotations.append(annotation); onChange?()
+        checkpoint(); annotations.append(annotation); onChange?(.content)
+    }
+    func latestAnnotation(for tool: DrawingTool?) -> Annotation? {
+        guard let tool else { return nil }
+        return annotations.last { $0.tool == tool }
+    }
+    func updateLatestAnnotation(for tool: DrawingTool, group: UUID? = nil, _ update: (inout Annotation) -> Void) {
+        guard let index = annotations.lastIndex(where: { $0.tool == tool }) else { return }
+        var annotation = annotations[index]
+        update(&annotation)
+        guard annotation != annotations[index] else { return }
+        if group == nil || group != styleEditGroup { checkpoint() }
+        styleEditGroup = group
+        annotations[index] = annotation
+        onChange?(.annotationStyle)
     }
     func setCrop(_ rect: CGRect?) {
         let bounded = rect?.standardized.intersection(CGRect(origin: .zero, size: size)).integral
         guard crop != bounded else { return }
         checkpoint(); crop = (bounded?.width ?? 0) > 2 && (bounded?.height ?? 0) > 2 ? bounded : nil
-        onChange?()
+        onChange?(.content)
     }
     func undo() {
         guard let previous = undoStack.popLast() else { return }
-        redoStack.append(state); annotations = previous.annotations; crop = previous.crop; onChange?()
+        styleEditGroup = nil
+        redoStack.append(state); annotations = previous.annotations; crop = previous.crop; onChange?(.content)
     }
     func redo() {
         guard let next = redoStack.popLast() else { return }
-        undoStack.append(state); annotations = next.annotations; crop = next.crop; onChange?()
+        styleEditGroup = nil
+        undoStack.append(state); annotations = next.annotations; crop = next.crop; onChange?(.content)
     }
 
     func render(in context: CGContext, preview: Annotation? = nil, showCropMask: Bool = false) {
@@ -221,7 +247,7 @@ final class ScreenshotDocument {
             if annotation.filled { context.fillEllipse(in: annotation.area) }
             else { context.strokeEllipse(in: annotation.area) }
         case .text:
-            let style = annotation.textAppearance ?? TextAppearance(fontSize: max(18, annotation.lineWidth * 6))
+            let style = annotation.resolvedTextAppearance
             let textRect = CGRect(origin: first, size: style.textSize(annotation.text, color: annotation.color))
             if style.showsBackground {
                 context.setFillColor(style.backgroundColor.withAlphaComponent(
@@ -234,7 +260,7 @@ final class ScreenshotDocument {
             style.attributedString(annotation.text, color: annotation.color).draw(
                 with: textRect, options: [.usesLineFragmentOrigin, .usesFontLeading])
             NSGraphicsContext.restoreGraphicsState()
-        case .pixelate: pixelate(annotation.area, block: annotation.mosaicBlockSize, in: context)
+        case .pixelate: pixelate(annotation.area, block: annotation.effectiveMosaicBlockSize, in: context)
         case .crop:
             context.setStrokeColor(NSColor.white.cgColor)
             context.setLineWidth(2)
